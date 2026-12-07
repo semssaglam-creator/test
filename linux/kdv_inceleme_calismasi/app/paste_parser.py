@@ -252,7 +252,13 @@ def _konuma_gore_esle(veri_satirlari):
         )
         for kod in eksik:
             degerler[kod] = [0.0] * 12
-    uyarilar.append("Etiket sütunu bulunamadı; satırlar sıraya göre eşleştirildi, kontrol edin.")
+    # Sirali eslestirme eski satir duzenine gore yapilir; sistemin Excel
+    # ciktisinda bir satir eklenip biri yer degistirdigi icin etiketsiz
+    # yapistirmada hizalama kayar. Uyari ne yapilacagini da soylesin.
+    uyarilar.append(
+        "Etiket sütunu bulunamadı; satırlar sıraya göre eşleştirildi. "
+        "Satır adlarının bulunduğu ilk sütunu da kopyalayıp yeniden yapıştırın, "
+        "yoksa sistemin yeni Excel biçiminde satırlar kayar.")
     return {"degerler": degerler, "uyarilar": uyarilar, "ay_sayisi": _ay_sayisi(degerler)}
 
 
