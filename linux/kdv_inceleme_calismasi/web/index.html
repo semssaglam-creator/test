@@ -539,7 +539,7 @@
   <div class="kart">
     <h2>Çalışma Bilgileri</h2>
     <div class="satir">
-      <div><label>Çalışma adı</label><input type="text" id="cAd" placeholder="boş bırakılırsa mükellef adı ve yıllardan üretilir"></div>
+      <div><label>Çalışma adı</label><input type="text" id="cAd" placeholder="boş bırakılırsa kaydederken sorulur"></div>
     </div>
     <div class="satir">
       <div><label>Mükellef adı / ünvanı</label><input type="text" id="cMukellefAd"></div>
@@ -2745,12 +2745,50 @@ $("raporKopyala").addEventListener("click", async () => {
 });
 
 // ------------------------------------------------------- kaydet / ac / sil
+/**
+ * Kayıt için önerilecek ad: mükellef adı + yıl aralığı.
+ *
+ * Sunucudaki _varsayilan_ad ile aynı kuralı izler; sistemin Excel çıktısında
+ * mükellef bilgisi BULUNMADIĞI için orada "KDV çalışması <yıl>" kalıyor ve
+ * aynı yılın iki mükellefi listede ayırt edilemiyor. Bu yüzden ad boşsa
+ * kaydederken sorulur: öneri yalnızca başlangıç noktasıdır.
+ */
+function onerilenKayitAdi() {
+  const mukellef = (durum.calisma.mukellef || {}).ad_unvan || "";
+  const yillar = durum.calisma.yillar.map((y) => y.yil).filter(Boolean).sort();
+  const aralik = yillar.length
+    ? (yillar.length === 1 ? String(yillar[0]) : `${yillar[0]}-${yillar[yillar.length - 1]}`)
+    : "";
+  const ad = mukellef.trim();
+  if (ad && ad !== "(Adsız Mükellef)") return `${ad} ${aralik}`.trim();
+  return `KDV çalışması ${aralik}`.trim();
+}
+
+/**
+ * Kayıt adını sorar. Boş bırakılırsa öneri kullanılır; iptal edilirse null.
+ */
+function kayitAdiSor(baslik, mevcut) {
+  const girilen = prompt(baslik, mevcut || onerilenKayitAdi());
+  if (girilen === null) return null;              // iptal: kayıt yapılmaz
+  return girilen.trim() || onerilenKayitAdi();
+}
+
 async function kaydet(yeniKayit) {
   if (!durum.calisma.yillar.length) {
     mesaj("Kaydedilecek veri yok; önce sorguyu yapıştırın.", "hata");
     return;
   }
   durum.calisma.ad = $("cAd").value.trim();
+  // "Farklı Kaydet" her zaman sorar (yeni kayıt, yeni ad). "Kaydet" yalnızca
+  // ad henüz yoksa sorar; adı olan bir çalışmayı her kayıtta sormak yorardı.
+  if (yeniKayit || !durum.calisma.ad) {
+    const ad = kayitAdiSor(
+      yeniKayit ? "Yeni kayıt hangi adla saklansın?" : "Bu çalışma hangi adla saklansın?",
+      yeniKayit ? durum.calisma.ad : "");
+    if (ad === null) { mesaj("Kayıt iptal edildi."); return; }
+    durum.calisma.ad = ad;
+    $("cAd").value = ad;
+  }
   try {
     const y = await api("/api/kaydet", {
       calisma: durum.calisma,
