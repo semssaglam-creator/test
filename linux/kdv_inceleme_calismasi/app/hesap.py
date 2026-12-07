@@ -84,6 +84,8 @@ def bos_elestiri():
         "hesaplanan_kdv_ilave": [0.0] * 12,
         "devir_cikar": [0.0] * 12,
         "indirim_cikar": [0.0] * 12,
+        "indirim_cikar_matrah": [0.0] * 12,
+        "indirim_cikar_oran": [None] * 12,
         "yuklenilen_cikar": [0.0] * 12,
         "kdv_orani": [None] * 12,
         "hesaplanan_otomatik": [True] * 12,
@@ -115,6 +117,27 @@ def hesaplanan_kdv_ilavesi(elestiri, yil, ay):
     return _yuvarla(_d(elestiri, "matrah_ilave", ay) * float(oran) / 100.0)
 
 
+def indirim_cikarmasi(elestiri, yil, ay):
+    """Indirilecek KDV'den cikarilacak tutari dondurur.
+
+    Belge matrahi girilmisse tutar matrah x oran ile bulunur; girilmemisse
+    kullanicinin o satira dogrudan yazdigi tutar aynen kullanilir. Ayri bir
+    "otomatik" isaretine gerek yok: matrah alani bos oldugu surece satir elle
+    yazilabilir kalir, matrah girilince hesaplanan tutar gecerli olur.
+
+    Oran bos ise donemin yasal KDV orani kullanilir; farkli oranli alimlarda
+    (%1, %10) oran alani elle degistirilir.
+    """
+    matrah = _d(elestiri, "indirim_cikar_matrah", ay)
+    if abs(matrah) <= 0.005:
+        return _d(elestiri, "indirim_cikar", ay)
+    oranlar = elestiri.get("indirim_cikar_oran") or [None] * 12
+    oran = oranlar[ay] if ay < len(oranlar) and oranlar[ay] is not None else None
+    if oran is None:
+        oran = varsayilan_kdv_orani(yil, ay + 1)
+    return _yuvarla(matrah * float(oran) / 100.0)
+
+
 def _donem_hesapla(beyan, elestiri, yil, ay, devreden_giris):
     """Tek bir donemin elestirili sonuclarini hesaplar.
 
@@ -141,7 +164,7 @@ def _donem_hesapla(beyan, elestiri, yil, ay, devreden_giris):
     beyan_indirim = _d(beyan, "bu_donem_indirilecek", ay)
     yurtici = _d(beyan, "yurtici_alim_kdv", ay)
     sinir = yurtici if yurtici > 0.005 else beyan_indirim
-    istenen_cikar = _d(elestiri, "indirim_cikar", ay)
+    istenen_cikar = indirim_cikarmasi(elestiri, yil, ay)
     # Indirimin tamaminin reddi (defter ve belgelerin ibraz edilmemesi gibi)
     # bilincli bir istir; yurtici alimlari asmasi asim sayilmaz.
     tam_ret = beyan_indirim > 0.005 and abs(istenen_cikar - beyan_indirim) <= 0.005
@@ -465,7 +488,7 @@ def kaynak_analizi(yillar, devreden_baslangic=None):
                 "matrah_ilave": _yuvarla(_d(elestiri, "matrah_ilave", ay)),
                 "hesaplanan_kdv_ilave": _yuvarla(hesaplanan_kdv_ilavesi(elestiri, yil, ay)),
                 "devir_cikar": _yuvarla(_d(elestiri, "devir_cikar", ay)),
-                "indirim_cikar": _yuvarla(_d(elestiri, "indirim_cikar", ay)),
+                "indirim_cikar": _yuvarla(indirim_cikarmasi(elestiri, yil, ay)),
                 "yuklenilen_cikar": _yuvarla(_d(elestiri, "yuklenilen_cikar", ay)),
             })
 
@@ -555,7 +578,7 @@ def indirim_asimi_bulgulari(yillar):
         for ay in range(ay_sayisi):
             beyan_indirim = _d(beyan, "bu_donem_indirilecek", ay)
             sinir = indirim_siniri(beyan, ay)
-            cikan = _d(elestiri, "indirim_cikar", ay)
+            cikan = indirim_cikarmasi(elestiri, yil, ay)
             if beyan_indirim > 0.005 and abs(cikan - beyan_indirim) <= 0.005:
                 continue                       # indirimin tamami bilerek reddedilmis
             asim = _yuvarla(cikan - sinir)

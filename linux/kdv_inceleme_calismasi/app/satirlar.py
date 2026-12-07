@@ -76,6 +76,30 @@ BEYAN_SATIRLARI = [
     ("kredi_karti_tahsilat", "KREDİ KARTI İLE TAHS. EDİL. TES. HİZ. KDV DAHİL BEDELİ", False),
 ]
 
+# Sistemin Excel ciktisindaki (ve degisen sorgu goruntusundeki) satir etiketleri.
+#
+# Sistem, kopyalama goruntusunu degistirdi; artik Excel ciktisi aliniyor. O
+# ciktida indirimler blogunun basi farkli:
+#
+#   eski sorgu                          Excel ciktisi
+#   ÖNCEKİ DÖNEMDEN İNDİRİLECEK KDV     ÖNCEKİ DÖNEMDEN DEVREDEN İNDİRİLECEK KDV
+#   (blogun sonunda)                    ÖNCEKİ DÖNEMDEN DEVREDEN TOPLAM
+#   ÖNCEKİ DÖN. DEVR. İND. KDV            İNDİRİLECEK KDV          <- blogun basina tasindi
+#
+# Bu etiketler sirali eslestirmeye takilmiyordu; ikisi de atlaniyor ve
+# `onceki_donem_devreden` SIFIR kaliyordu. O satir devir zincirinin girdisi
+# oldugu icin butun hesap sessizce yanlis cikiyordu. Esanlamlilar bu yuzden
+# SIRADAN BAGIMSIZ eslestirilir (bkz. paste_parser._etikete_gore_esle):
+# Excel ciktisinda satir eski listedeki yerinde degil.
+#
+# "TOPLAM" olan satir `onceki_donem_devreden`e baglanir, cunku indirimler
+# toplamina giren tutar odur: indirimler toplami = onceki devir + bu donem
+# indirilecek + 103+104+105 toplami.
+ETIKET_ESANLAMLARI = {
+    "ÖNCEKİ DÖNEMDEN DEVREDEN TOPLAM İNDİRİLECEK KDV": "onceki_donem_devreden",
+    "ÖNCEKİ DÖNEMDEN DEVREDEN İNDİRİLECEK KDV": "onceki_donemden_indirilecek",
+}
+
 # Yalnizca veri tasiyan satirlarin kodlari (grup basliklari haric)
 VERI_KODLARI = [kod for kod, _etiket, baslik in BEYAN_SATIRLARI if not baslik]
 ETIKETLER = {kod: etiket for kod, etiket, _b in BEYAN_SATIRLARI}

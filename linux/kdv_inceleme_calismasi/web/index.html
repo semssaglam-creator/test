@@ -192,8 +192,11 @@
 </textarea>
     <div class="satir" style="margin-top:10px;">
       <div class="otomatik"><button class="btn" id="beyanYapistir">Bloğu Aktar</button></div>
+      <div class="otomatik"><button class="btn" id="beyanExcelDugme">Excel Çıktısı Seç…</button></div>
       <div class="otomatik"><label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#1c2733;">
         <input type="checkbox" id="ayOtomatik" checked style="width:16px;height:16px;"> Ay sayısını veriye göre ayarla</label></div>
+      <input type="file" id="beyanExcelSecici"
+             accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
     </div>
     <div class="yardim">
       <strong>İki biçim tanınır, hangisini yapıştırdığınız kendiliğinden anlaşılır:</strong><br>
@@ -201,6 +204,11 @@
       Aynı yıla ait ikinci bir sorgu yapıştırırsanız (mükellef yıl içinde vergi dairesi
       değiştirmişse) veriler <strong>tek yılda birleştirilir</strong>: yeni sorgu yalnızca
       kendi dolu aylarını günceller.<br>
+      • <strong>Sistemin Excel çıktısı</strong> — kopyalama görüntüsü yerine
+      <em>Excel Çıktısı Seç</em> ile <code>ExcelRapor.xlsx</code> dosyasını doğrudan
+      verebilirsiniz; tablo okunup <strong>kendiliğinden aktarılır</strong>, yapıştırmaya
+      gerek yok. Okunan değerleri aşağıdaki <em>Beyan Verisi</em> ızgarasında görür ve
+      orada düzeltebilirsiniz.<br>
       • <strong>Özet tablo</strong> — satırlar dönemler, sütunlar büyüklükler. Rapordaki
       tablo mahkeme kararıyla değiştiyse buraya yapıştırıp beyan verisine geri
       yazabilirsiniz. Sütunlar <em>başlıklarına göre</em> eşleştirilir; sıraları değişebilir,
@@ -670,6 +678,8 @@ function bosElestiri(yil) {
     hesaplanan_kdv_ilave: new Array(12).fill(0),
     devir_cikar: new Array(12).fill(0),
     indirim_cikar: new Array(12).fill(0),
+    indirim_cikar_matrah: new Array(12).fill(0),
+    indirim_cikar_oran: Array.from({ length: 12 }, (_, i) => varsayilanOran(yil, i + 1)),
     yuklenilen_cikar: new Array(12).fill(0),
     kdv_orani: Array.from({ length: 12 }, (_, i) => varsayilanOran(yil, i + 1)),
     hesaplanan_otomatik: new Array(12).fill(true),
@@ -934,6 +944,34 @@ function yilSecimListesiniCiz() {
 
 // -------------------------------------------------------------- yapistirma
 $("beyanYapistir").addEventListener("click", () => yapistirmayiIsle());
+
+dinle("beyanExcelDugme", "click", () => $("beyanExcelSecici").click());
+dinle("beyanExcelSecici", "change", (olay) => {
+  const dosya = olay.target.files && olay.target.files[0];
+  // Ayni dosya ust uste secilebilsin; degeri sifirlanmazsa "change" bir daha
+  // tetiklenmiyor ve dosya guncellenip yeniden secildiginde hicbir sey olmuyor.
+  olay.target.value = "";
+  if (dosya) beyanExceliOku(dosya);
+});
+
+/**
+ * Sistemin Excel ciktisini okur, yapistirma alanina yazar ve aktarir.
+ *
+ * Ayristirma sunucuda yapilmaz; metin var olan "Blogu Aktar" yolundan gecer.
+ * Boylece kunye okuma, ozet/beyan ayirt etmesi ve ayni yili birlestirme tek
+ * yoldan isler, kullanici da okunani aktarmadan once gorur.
+ */
+async function beyanExceliOku(dosya) {
+  try {
+    const y = await api("/api/beyan_excel_oku",
+                        { dosya: { ad: dosya.name, veri: await dosyayiOku(dosya) } });
+    $("beyanMetin").value = y.metin || "";
+    mesaj(`${y.ad} okundu: ${y.sayfa} sayfası, ${y.satir_sayisi} satır.`);
+    await yapistirmayiIsle();
+  } catch (hata) {
+    mesaj(hata.message, "hata");
+  }
+}
 
 /** Yapıştırılan metni ayrıştırıp uygular. esleme: elle eşleştirilen sütunlar. */
 async function yapistirmayiIsle(esleme) {
@@ -1392,6 +1430,13 @@ function elestiriIzgarasiniCiz() {
       ? yil.elestiri.indirim_sifirla.slice(0, 12)
       : new Array(12).fill(false);
   }
+  if (!Array.isArray(yil.elestiri.indirim_cikar_matrah)) {
+    yil.elestiri.indirim_cikar_matrah = new Array(12).fill(0);
+  }
+  if (!Array.isArray(yil.elestiri.indirim_cikar_oran)) {
+    yil.elestiri.indirim_cikar_oran =
+      Array.from({ length: 12 }, (_, i) => varsayilanOran(yil.yil, i + 1));
+  }
   const baslik = document.createElement("tr");
   baslik.innerHTML = '<th class="etiket">TESPİT</th>' +
     durum.tanimlar.aylar.map((a) => `<th class="sag">${a}</th>`).join("") +
@@ -1399,6 +1444,17 @@ function elestiriIzgarasiniCiz() {
   tablo.appendChild(baslik);
 
   durum.tanimlar.elestiri_alanlari.forEach((alan) => {
+    // Belge matrahi ve orani, carpimin yazilacagi satirin HEMEN USTUNE gelir;
+    // boylece ucu birlikte okunur: matrah x oran = indirimden cikarilacak KDV.
+    if (alan.kod === "indirim_cikar") {
+      tablo.appendChild(elestiriTutarSatiri(
+        yil, "indirim_cikar_matrah", "İNDİRİLECEK KDV'DEN ÇIKARILACAK BELGE MATRAHI",
+        "Reddedilen belgelerin KDV hariç matrahı. Girilince alttaki oranla " +
+        "çarpılıp çıkarılacak KDV satırına yazılır."));
+      tablo.appendChild(elestiriOranSatiri(
+        yil, "indirim_cikar_oran", "İNDİRİLECEK KDV'DEN ÇIKARILACAK KDV ORANI (%)",
+        "Boş bırakılırsa dönemin yasal KDV oranı kullanılır."));
+    }
     const tr = document.createElement("tr");
     tr.className = "elestiri";
     const td = document.createElement("td");
@@ -1506,7 +1562,117 @@ function elestiriIzgarasiniCiz() {
   tablo.appendChild(trSifir);
 
   otomatikKdvGuncelle(yil, true);
+  otomatikIndirimGuncelle(yil, true);
   asimUyarisiniCiz();
+}
+
+
+/**
+ * Eleştiri ızgarasına 12 aylık tutar satırı ekler.
+ *
+ * ELESTIRI_ALANLARI'ndan gelen satırlarla aynı biçimde çizer; fark, bu
+ * satırların sunucudaki alan listesinde değil, burada tanımlı olması:
+ * tutar değil girdi taşıyorlar (matrah) ve carpimin kaynağı oluyorlar.
+ */
+function elestiriTutarSatiri(yil, kod, etiket, ipucu) {
+  const tr = document.createElement("tr");
+  tr.className = "elestiri";
+  const td = document.createElement("td");
+  td.className = "etiket"; td.textContent = etiket;
+  if (ipucu) td.title = ipucu;
+  tr.appendChild(td);
+  for (let ay = 0; ay < 12; ay++) {
+    const hucre = document.createElement("td");
+    const giris = document.createElement("input");
+    giris.type = "text";
+    giris.dataset.alan = kod; giris.dataset.ay = ay;
+    const d = yil.elestiri[kod][ay];
+    giris.value = d ? tl(d) : "";
+    if (ay >= yil.ay_sayisi) giris.style.opacity = "0.45";
+    giris.addEventListener("focus", () => giris.select());
+    // Yazarken canli carpim; "change" beklenirse tutar alandan cikana kadar
+    // gorunmuyor ve kullanici carpimin isledigini anlamiyor.
+    giris.addEventListener("input", () => otomatikIndirimGuncelle(yil, true));
+    giris.addEventListener("change", () => {
+      yil.elestiri[kod][ay] = sayiCoz(giris.value);
+      giris.value = yil.elestiri[kod][ay] ? tl(yil.elestiri[kod][ay]) : "";
+      otomatikIndirimGuncelle(yil);
+      isaretle();
+      asimUyarisiniCiz();
+    });
+    hucre.appendChild(giris);
+    tr.appendChild(hucre);
+  }
+  const tdToplam = document.createElement("td");
+  tdToplam.className = "sag satir-toplam";
+  tdToplam.dataset.toplam = kod;
+  tr.appendChild(tdToplam);
+  return tr;
+}
+
+/** Eleştiri ızgarasına 12 aylık oran satırı ekler (boş = dönemin yasal oranı). */
+function elestiriOranSatiri(yil, kod, etiket, ipucu) {
+  const tr = document.createElement("tr");
+  tr.className = "elestiri";
+  const td = document.createElement("td");
+  td.className = "etiket"; td.textContent = etiket;
+  if (ipucu) td.title = ipucu;
+  tr.appendChild(td);
+  for (let ay = 0; ay < 12; ay++) {
+    const hucre = document.createElement("td");
+    const giris = document.createElement("input");
+    giris.type = "text";
+    giris.dataset.alan = kod; giris.dataset.ay = ay;
+    const o = yil.elestiri[kod][ay];
+    giris.value = o != null ? String(o).replace(".", ",") : "";
+    if (ay >= yil.ay_sayisi) giris.style.opacity = "0.45";
+    giris.addEventListener("focus", () => giris.select());
+    giris.addEventListener("change", () => {
+      const v = giris.value.trim();
+      yil.elestiri[kod][ay] = v === "" ? null : sayiCoz(v);
+      otomatikIndirimGuncelle(yil);
+      isaretle();
+      asimUyarisiniCiz();
+    });
+    hucre.appendChild(giris);
+    tr.appendChild(hucre);
+  }
+  tr.appendChild(document.createElement("td")).className = "satir-toplam";
+  return tr;
+}
+
+/**
+ * Belge matrahı girilen dönemlerde çıkarılacak KDV'yi matrah x oran ile yazar.
+ *
+ * Matrah boşsa satır ELLE YAZILABİLİR kalır: kullanıcı KDV tutarını doğrudan
+ * girebilsin diye ayrı bir "otomatik" işareti konmadı, matrah alanının kendisi
+ * işaret görevi görüyor. Aynı hesap sunucuda da var (hesap.indirim_cikarmasi);
+ * kaydedilmiş çalışma başka bir yoldan yüklense de tutar aynı çıkar.
+ */
+function otomatikIndirimGuncelle(yil, yalnizGorunum) {
+  const tablo = $("elestiriIzgara");
+  if (!tablo) return;
+  for (let ay = 0; ay < 12; ay++) {
+    const hedef = tablo.querySelector(`input[data-alan="indirim_cikar"][data-ay="${ay}"]`);
+    if (!hedef) continue;
+    const matrahGiris =
+      tablo.querySelector(`input[data-alan="indirim_cikar_matrah"][data-ay="${ay}"]`);
+    const matrah = yalnizGorunum && matrahGiris ? sayiCoz(matrahGiris.value)
+                                                : yil.elestiri.indirim_cikar_matrah[ay];
+    if (Math.abs(matrah) > 0.005) {
+      const oran = yil.elestiri.indirim_cikar_oran[ay] != null
+        ? yil.elestiri.indirim_cikar_oran[ay] : varsayilanOran(yil.yil, ay + 1);
+      const tutar = Math.round(matrah * oran) / 100;
+      yil.elestiri.indirim_cikar[ay] = tutar;
+      hedef.value = tutar ? tl(tutar) : "";
+      hedef.readOnly = true;
+      hedef.style.background = "#f0f2f5"; hedef.style.color = "#5a6b7d";
+    } else {
+      hedef.readOnly = false;
+      hedef.style.background = ""; hedef.style.color = "";
+    }
+  }
+  elestiriToplamlariniTazele(yil);
 }
 
 /** Indirim asimi uyarisi ve "0,00 olarak belirle" secenegi. */

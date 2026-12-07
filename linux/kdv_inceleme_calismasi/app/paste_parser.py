@@ -15,8 +15,8 @@ Ayristirma iki asamalidir:
 """
 import re
 
-from .satirlar import (AYLAR_BUYUK, BEYAN_SATIRLARI, OZET_BASLIK_ESLEMESI,
-                       OZET_BASLIK_KURALLARI, VERI_KODLARI)
+from .satirlar import (AYLAR_BUYUK, BEYAN_SATIRLARI, ETIKET_ESANLAMLARI,
+                       OZET_BASLIK_ESLEMESI, OZET_BASLIK_KURALLARI, VERI_KODLARI)
 
 
 def _normalize(metin):
@@ -28,6 +28,9 @@ def _normalize(metin):
 
 
 _HEDEF_ETIKETLER = [(kod, _normalize(etiket), baslik) for kod, etiket, baslik in BEYAN_SATIRLARI]
+
+# Esanlamli etiketler normalize edilmis haliyle aranir.
+_ESANLAMLILAR = {_normalize(etiket): kod for etiket, kod in ETIKET_ESANLAMLARI.items()}
 
 
 def tutar_coz(ham):
@@ -194,6 +197,15 @@ def _etikete_gore_esle(veri_satirlari):
     for etiket, satir_degerleri in veri_satirlari:
         norm = _normalize(etiket)
         if not norm:
+            continue
+        # Esanlamli etiket tam ve tek anlamli bir tanimdir; IMLECI OYNATMAZ.
+        # Excel ciktisinda bu satirlar eski listedeki yerlerinde degil (devir
+        # satirlari blogun basina tasinmis); imleci ileri atlatsaydi aradaki
+        # satistan iade / ithalde odenen gibi satirlarin hepsi imlecin
+        # gerisinde kalir ve sessizce sifirlanirdi.
+        esanlam = _ESANLAMLILAR.get(norm)
+        if esanlam is not None:
+            degerler[esanlam] = [d if d is not None else 0.0 for d in satir_degerleri]
             continue
         bulundu = None
         for i in range(imlec, len(_HEDEF_ETIKETLER)):
@@ -486,3 +498,75 @@ def dolu_aylar(degerler):
     """
     return [ay + 1 for ay in range(12)
             if any(abs(degerler.get(kod, [0] * 12)[ay] or 0) > 0 for kod in VERI_KODLARI)]
+
+
+# --------------------------------------------------------------- Excel ciktisi
+class ExcelHata(Exception):
+    """Sistemin Excel ciktisi okunamadiginda."""
+
+
+def excel_metne(ham):
+    """Sistemin Excel ciktisini, yapistirma ayristiricisinin yedigi metne cevirir.
+
+    Sistem kopyalama goruntusunu degistirdi; artik tablo Excel olarak
+    indiriliyor. Dosyayi ayri bir ayristiriciya baglamak yerine sekmeyle
+    ayrilmis metne ceviririz: Excel'den elle kopyalayip yapistirmakla ayni
+    girdi olur, boylece kunye okuma, ozet/beyan ayirt etmesi ve yil
+    birlestirme tek yoldan gecer.
+
+    Birden cok sayfa varsa ay adlarini tasiyan ilk sayfa secilir; sistem
+    ciktisinda sayfa adi "Rapor", ama buna guvenmeyiz.
+    """
+    import io as _io
+
+    if not ham or not ham[:2] == b"PK":
+        raise ExcelHata("Bu bir Excel (.xlsx) dosyası değil.")
+    try:
+        from openpyxl import load_workbook
+    except ImportError as exc:                       # vendor klasoru eksikse
+        raise ExcelHata("Excel okuyucu yüklenemedi: %s" % exc)
+    try:
+        wb = load_workbook(_io.BytesIO(ham), data_only=True, read_only=True)
+    except Exception as exc:                         # bozuk / parolali dosya
+        raise ExcelHata("Excel dosyası açılamadı: %s" % exc)
+
+    try:
+        secilen = None
+        for ws in wb.worksheets:
+            satirlar = _sayfayi_metne(ws)
+            if secilen is None:
+                secilen = (ws.title, satirlar)
+            if any(_baslik_satiri_mi(_hucrelere_bol(s)) for s in satirlar):
+                secilen = (ws.title, satirlar)
+                break
+        if secilen is None or not secilen[1]:
+            raise ExcelHata("Excel dosyasında veri bulunamadı.")
+        return {"sayfa": secilen[0], "metin": "\n".join(secilen[1]),
+                "satir_sayisi": len(secilen[1])}
+    finally:
+        wb.close()
+
+
+def _sayfayi_metne(ws):
+    """Bir sayfanin dolu satirlarini sekmeyle ayrilmis metne cevirir."""
+    satirlar = []
+    for satir in ws.iter_rows(values_only=True):
+        hucreler = ["" if h is None else _hucre_metni(h) for h in satir]
+        while hucreler and not hucreler[-1]:
+            hucreler.pop()
+        if hucreler:
+            satirlar.append("\t".join(hucreler))
+    return satirlar
+
+
+def _hucre_metni(deger):
+    """Hucre degerini metne cevirir; sayilar ayristiricinin anladigi bicimde."""
+    if isinstance(deger, bool):
+        return ""
+    if isinstance(deger, float):
+        # Nokta ondalik ayracli duz yazim: tutar_coz bunu dogru okur ve
+        # "1.234" gibi binlik noktasi yanilgisi dogmaz.
+        return repr(deger)
+    if isinstance(deger, int):
+        return str(deger)
+    return str(deger).replace("\t", " ").replace("\n", " ").strip()

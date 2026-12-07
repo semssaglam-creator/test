@@ -103,11 +103,12 @@ def _yillari_coz(calisma):
         elestiri = hesap.bos_elestiri()
         gelen_e = ham.get("elestiri") or {}
         for alan in ("matrah_ilave", "hesaplanan_kdv_ilave", "devir_cikar",
-                     "indirim_cikar", "yuklenilen_cikar"):
+                     "indirim_cikar", "indirim_cikar_matrah", "yuklenilen_cikar"):
             dizi = gelen_e.get(alan) or []
             elestiri[alan] = [_sayi(d) for d in (list(dizi) + [0.0] * 12)[:12]]
-        oranlar = (gelen_e.get("kdv_orani") or []) + [None] * 12
-        elestiri["kdv_orani"] = [None if o in (None, "") else _sayi(o) for o in oranlar[:12]]
+        for alan in ("kdv_orani", "indirim_cikar_oran"):
+            oranlar = (gelen_e.get(alan) or []) + [None] * 12
+            elestiri[alan] = [None if o in (None, "") else _sayi(o) for o in oranlar[:12]]
         otomatik = (gelen_e.get("hesaplanan_otomatik") or []) + [True] * 12
         elestiri["hesaplanan_otomatik"] = [bool(o) for o in otomatik[:12]]
         # "indirim_sifirla" bu alanin onceki adiydi; eski kayitlar acilabilsin
@@ -292,6 +293,8 @@ class Istekci(BaseHTTPRequestHandler):
                 self._json_yanit({"sonuc": sonuc, "bulgular": bulgular})
             elif yol == "/api/ayristir":
                 self._json_yanit(self._ayristir(veri))
+            elif yol == "/api/beyan_excel_oku":
+                self._json_yanit(self._beyan_excel_oku(veri))
             elif yol == "/api/satir_ayristir":
                 try:
                     self._json_yanit({"degerler": tek_satir_ayristir(veri.get("metin") or "")})
@@ -393,6 +396,34 @@ class Istekci(BaseHTTPRequestHandler):
         return {"tur": "beyan", "degerler": sonuc["degerler"], "uyarilar": sonuc["uyarilar"],
                 "ay_sayisi": sonuc["ay_sayisi"], "kunye": sonuc.get("kunye") or {},
                 "dolu_aylar": sonuc.get("dolu_aylar") or []}
+
+    def _beyan_excel_oku(self, veri):
+        """Sistemin Excel ciktisini sekmeyle ayrilmis metne cevirip dondurur.
+
+        Ayristirmayi BURADA yapmaz: metin arayuzdeki yapistirma alanina
+        yazilir ve var olan "Blogu Aktar" yolundan gecer. Boylece kunye okuma,
+        ozet/beyan ayirt etmesi ve ayni yili birlestirme tek yoldan isler;
+        kullanici da aktarmadan once okunani gorup duzeltebilir.
+        """
+        from .paste_parser import ExcelHata, excel_metne
+
+        dosya = veri.get("dosya") or {}
+        ad = dosya.get("ad") or "ExcelRapor.xlsx"
+        try:
+            ham = base64.b64decode(dosya.get("veri") or "", validate=True)
+        except (binascii.Error, ValueError):
+            raise ApiHata("Dosya içeriği çözülemedi.")
+        if not ham:
+            raise ApiHata("Okunacak dosya gelmedi.")
+        # Diske YAZILMAZ; gerekcesi _pdf_oku'dakiyle ayni (Windows dosya kilidi).
+        try:
+            sonuc = excel_metne(ham)
+        except ExcelHata as exc:
+            raise ApiHata(str(exc))
+        except Exception as exc:                      # beklenmedik bicim
+            raise ApiHata("Okunamadı: %s" % exc)
+        sonuc["ad"] = ad
+        return sonuc
 
     # ------------------------------------------------------- beyanname PDF
     def _pdf_oku(self, veri):
