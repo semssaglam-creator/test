@@ -969,7 +969,18 @@ async function beyanExceliOku(dosya) {
     mesaj(`${y.ad} okundu: ${y.sayfa} sayfası, ${y.satir_sayisi} satır.`);
     await yapistirmayiIsle();
   } catch (hata) {
-    mesaj(hata.message, "hata");
+    // Sunucu bu ucu hic tanimiyorsa ("Bulunamadı", 404) dosyada bir sorun
+    // yoktur: app klasoru guncellenmemis ya da uygulama yeniden
+    // baslatilmamistir. Python modulleri baslangicta yuklenir; dosyayi
+    // degistirmek calisan surumu degistirmez. Arayuz yeni, sunucu eski
+    // oldugu icin dugme gorunur ama uc yoktur - kullaniciya "Bulunamadı"
+    // diye yansiyordu, ne yapacagini soylemeden.
+    const ucYok = /^bulunamad/i.test((hata.message || "").trim());
+    mesaj(ucYok
+      ? "Excel okuma çalışan sürümde yok. Uygulamayı kapatıp calistir.sh ile " +
+        "yeniden açın; sorun sürerse app klasörü güncellenmemiştir. " +
+        "Başlıktaki sürüm damgası 2026.12.07 olmalı."
+      : hata.message, "hata");
   }
 }
 

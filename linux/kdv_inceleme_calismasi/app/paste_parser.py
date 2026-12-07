@@ -531,8 +531,12 @@ def excel_metne(ham):
         from openpyxl import load_workbook
     except ImportError as exc:                       # vendor klasoru eksikse
         raise ExcelHata("Excel okuyucu yüklenemedi: %s" % exc)
+    # read_only kipi KULLANILMAZ: o kipte satirlar sayfanin <dimension>
+    # bildirimine gore okunur ve uretici programlarin yazdigi dosyalarda bu
+    # bildirim eksik ya da yanlis olabiliyor - tablo doluyken bos okunur.
+    # Dosyalar birkac on kilobayt, tam okumanin bedeli yok.
     try:
-        wb = load_workbook(_io.BytesIO(ham), data_only=True, read_only=True)
+        wb = load_workbook(_io.BytesIO(ham), data_only=True)
     except Exception as exc:                         # bozuk / parolali dosya
         raise ExcelHata("Excel dosyası açılamadı: %s" % exc)
 
@@ -546,7 +550,8 @@ def excel_metne(ham):
                 secilen = (ws.title, satirlar)
                 break
         if secilen is None or not secilen[1]:
-            raise ExcelHata("Excel dosyasında veri bulunamadı.")
+            raise ExcelHata("Excel dosyasının sayfalarında dolu satır yok. "
+                            "Doğru dosyayı seçtiğinizden emin olun.")
         return {"sayfa": secilen[0], "metin": "\n".join(secilen[1]),
                 "satir_sayisi": len(secilen[1])}
     finally:

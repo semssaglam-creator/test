@@ -8,4 +8,4 @@ terminal olmadigi icin baska turlu ogrenilemiyor.
 
 Guncelleme cikarirken burayi da ilerletin.
 """
-SURUM = "2026.09.07"
+SURUM = "2026.12.07"
