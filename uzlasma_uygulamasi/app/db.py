@@ -150,15 +150,20 @@ def get_connection():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    # Yapi kontrolu her baglantida: veritabani dosyasi uygulama acikken
+    # degistirilse (yedekten geri yukleme, eski .db dosyasinin kopyalanmasi)
+    # bile eksik kolonlar aninda eklenir.
+    _semayi_guncelle(conn)
     return conn
 
 
-def init_db():
-    conn = get_connection()
-    try:
-        conn.executescript(SCHEMA)
-        # Eski surumden gecis: komisyon uyelerine 'gorev' kolonu (Baskan/Uye).
-        # 'unvan' artik gercek unvani tutar (Mudur, Mudur Yrd., Gelir Uzmani...).
+def _semayi_guncelle(conn):
+    """Eski surumlerden kalan veritabanlarina eksik kolonlari ekler (veri kaybi yok)."""
+    tablolar = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    degisti = False
+
+    # komisyon_uyeleri.gorev (Baskan/Uye); 'unvan' artik gercek unvani tutar
+    if "komisyon_uyeleri" in tablolar:
         kolonlar = [r[1] for r in conn.execute("PRAGMA table_info(komisyon_uyeleri)")]
         if "gorev" not in kolonlar:
             conn.execute("ALTER TABLE komisyon_uyeleri ADD COLUMN gorev TEXT")
@@ -172,23 +177,40 @@ def init_db():
                     conn.execute("UPDATE komisyon_uyeleri SET gorev = 'Üye', "
                                  "unvan = CASE WHEN unvan IN ('Uye', 'Üye') THEN '' ELSE unvan END "
                                  "WHERE id = ?", (row["id"],))
-        # Strateji tablosu icin ceza kodlarinin grubu (vzc / ou / u)
-        ck_kolonlari = [r[1] for r in conn.execute("PRAGMA table_info(ceza_kodlari)")]
-        if "strateji_grubu" not in ck_kolonlari:
+            degisti = True
+
+    # ceza_kodlari.strateji_grubu (vzc / ou / u) - strateji tablosu icin
+    if "ceza_kodlari" in tablolar:
+        kolonlar = [r[1] for r in conn.execute("PRAGMA table_info(ceza_kodlari)")]
+        if "strateji_grubu" not in kolonlar:
             conn.execute("ALTER TABLE ceza_kodlari ADD COLUMN strateji_grubu TEXT")
+            degisti = True
         for row in conn.execute("SELECT id, kod, aciklama FROM ceza_kodlari "
                                 "WHERE strateji_grubu IS NULL OR strateji_grubu = ''").fetchall():
             conn.execute("UPDATE ceza_kodlari SET strateji_grubu = ? WHERE id = ?",
                          (varsayilan_strateji_grubu(row["kod"], row["aciklama"]), row["id"]))
+            degisti = True
         # Bir kerelik duzeltme: ilk surumde 3073 yanlislikla Ozel Usulsuzluk
         # grubuna atanmisti; 3073 usulsuzluk cezasidir.
-        conn.execute("CREATE TABLE IF NOT EXISTS uygulama_ayarlari "
-                     "(anahtar TEXT PRIMARY KEY, deger TEXT)")
+        if "uygulama_ayarlari" not in tablolar:
+            conn.execute("CREATE TABLE IF NOT EXISTS uygulama_ayarlari "
+                         "(anahtar TEXT PRIMARY KEY, deger TEXT)")
         if conn.execute("SELECT 1 FROM uygulama_ayarlari WHERE anahtar = 'goc_3073_usulsuzluk'"
                         ).fetchone() is None:
             conn.execute("UPDATE ceza_kodlari SET strateji_grubu = 'u' WHERE kod = '3073'")
             conn.execute("INSERT INTO uygulama_ayarlari (anahtar, deger) "
                          "VALUES ('goc_3073_usulsuzluk', '1')")
+            degisti = True
+
+    if degisti:
+        conn.commit()
+
+
+def init_db():
+    conn = get_connection()
+    try:
+        conn.executescript(SCHEMA)
+        _semayi_guncelle(conn)   # yeni olusturulan bos veritabani icin
         cur = conn.execute("SELECT COUNT(*) FROM kurum_bilgileri")
         if cur.fetchone()[0] == 0:
             conn.execute(
@@ -206,11 +228,8 @@ def init_db():
             conn.executemany(
                 "INSERT INTO ceza_kodlari (kod, aciklama) VALUES (?, ?)", VARSAYILAN_CEZA_KODLARI
             )
-        for row in conn.execute("SELECT id, kod, aciklama FROM ceza_kodlari "
-                                "WHERE strateji_grubu IS NULL OR strateji_grubu = ''").fetchall():
-            conn.execute("UPDATE ceza_kodlari SET strateji_grubu = ? WHERE id = ?",
-                         (varsayilan_strateji_grubu(row["kod"], row["aciklama"]), row["id"]))
         conn.commit()
+        _semayi_guncelle(conn)   # yeni eklenen varsayilan kodlarin gruplari
     finally:
         conn.close()
 
