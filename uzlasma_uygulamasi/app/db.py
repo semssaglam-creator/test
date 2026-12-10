@@ -12,6 +12,22 @@ def tr_kucuk(s):
     return str(s).replace("I", "ı").replace("İ", "i").lower()
 
 
+def uzlasma_tutari(miktar, indirim_orani):
+    """Oransal indirimden sonraki uzlasilan tutari sisteme girilebilir hale getirir.
+
+    - Uzlasmaya konu tutar 100 TL'nin altindaysa kurussuz ayni tutar (96,50 -> 96,00).
+    - Aksi halde indirimli tutar 100 TL'nin katlarina YUKARI yuvarlanir
+      (ornek: 3.412,40 -> 3.500,00); konu tutari asamaz.
+    """
+    import math
+    miktar = float(miktar or 0)
+    if miktar < 100:
+        return float(math.floor(miktar))
+    indirimli = miktar * (1 - float(indirim_orani) / 100)
+    yuvarli = math.ceil(round(indirimli, 2) / 100) * 100
+    return float(min(yuvarli, math.floor(miktar)))
+
+
 def arama_anahtari(s):
     """Arama karsilastirmasi icin normalize eder.
 
@@ -156,6 +172,14 @@ def init_db():
                     conn.execute("UPDATE komisyon_uyeleri SET gorev = 'Üye', "
                                  "unvan = CASE WHEN unvan IN ('Uye', 'Üye') THEN '' ELSE unvan END "
                                  "WHERE id = ?", (row["id"],))
+        # Strateji tablosu icin ceza kodlarinin grubu (vzc / ou / u)
+        ck_kolonlari = [r[1] for r in conn.execute("PRAGMA table_info(ceza_kodlari)")]
+        if "strateji_grubu" not in ck_kolonlari:
+            conn.execute("ALTER TABLE ceza_kodlari ADD COLUMN strateji_grubu TEXT")
+        for row in conn.execute("SELECT id, kod, aciklama FROM ceza_kodlari "
+                                "WHERE strateji_grubu IS NULL OR strateji_grubu = ''").fetchall():
+            conn.execute("UPDATE ceza_kodlari SET strateji_grubu = ? WHERE id = ?",
+                         (varsayilan_strateji_grubu(row["kod"], row["aciklama"]), row["id"]))
         cur = conn.execute("SELECT COUNT(*) FROM kurum_bilgileri")
         if cur.fetchone()[0] == 0:
             conn.execute(
@@ -173,6 +197,10 @@ def init_db():
             conn.executemany(
                 "INSERT INTO ceza_kodlari (kod, aciklama) VALUES (?, ?)", VARSAYILAN_CEZA_KODLARI
             )
+        for row in conn.execute("SELECT id, kod, aciklama FROM ceza_kodlari "
+                                "WHERE strateji_grubu IS NULL OR strateji_grubu = ''").fetchall():
+            conn.execute("UPDATE ceza_kodlari SET strateji_grubu = ? WHERE id = ?",
+                         (varsayilan_strateji_grubu(row["kod"], row["aciklama"]), row["id"]))
         conn.commit()
     finally:
         conn.close()
@@ -524,10 +552,42 @@ def ceza_kodlari_listele(sadece_aktif=True):
         conn.close()
 
 
-def ceza_kodu_ekle(kod, aciklama):
+STRATEJI_GRUPLARI = {"vzc": "Vergi Ziyaı Cezası", "ou": "Özel Usulsüzlük Cezası",
+                     "u": "Usulsüzlük Cezası"}
+
+
+def varsayilan_strateji_grubu(kod, aciklama=""):
+    """Ceza kodunun strateji tablosundaki varsayilan grubu.
+
+    3080 vergi ziyai; aciklamasinda VUK 352 gecenler usulsuzluk; digerleri
+    (353/1, 353/2... ) ozel usulsuzluk. Kullanici Vergi/Ceza Turleri'nden degistirebilir.
+    """
+    kod = (kod or "").strip()
+    if kod == "3080":
+        return "vzc"
+    if "352" in (aciklama or ""):
+        return "u"
+    return "ou"
+
+
+def ceza_kodu_ekle(kod, aciklama, strateji_grubu=None):
+    grup = strateji_grubu if strateji_grubu in STRATEJI_GRUPLARI else \
+        varsayilan_strateji_grubu(kod, aciklama)
     conn = get_connection()
     try:
-        conn.execute("INSERT OR IGNORE INTO ceza_kodlari (kod, aciklama) VALUES (?, ?)", (kod, aciklama))
+        conn.execute("INSERT OR IGNORE INTO ceza_kodlari (kod, aciklama, strateji_grubu) "
+                     "VALUES (?, ?, ?)", (kod, aciklama, grup))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def ceza_kodu_grup_guncelle(ceza_kodu_id, grup):
+    if grup not in STRATEJI_GRUPLARI:
+        raise ValueError("Gecersiz strateji grubu.")
+    conn = get_connection()
+    try:
+        conn.execute("UPDATE ceza_kodlari SET strateji_grubu = ? WHERE id = ?", (grup, ceza_kodu_id))
         conn.commit()
     finally:
         conn.close()
@@ -954,6 +1014,36 @@ def istatistikler(baslangic=None, bitis=None):
             r["ad"] = (vt_ad + " - " if vt_ad else "") + "Vergi Ziyaı Cezası"
             vergi_turu_bazinda.append(r)
 
+        # Tablo GENEL TOPLAM satirlari icin TEKIL sayilar: birden cok kod iceren
+        # bir dilekce/tutanak, kod satirlarinda ayri ayri gorunse de toplamda
+        # bir kez sayilir (Genel Ozet ile tutarli olmasi icin).
+        def _tekil_toplam(kosul_ek):
+            b = conn.execute(
+                f"""
+                SELECT COUNT(DISTINCT {dilekce_anahtari})
+                FROM ceza_satirlari cs JOIN ihbarnameler ih ON ih.id = cs.ihbarname_id
+                WHERE {kosul_b} AND {kosul_ek}
+                """,
+                params_b,
+            ).fetchone()[0]
+            t = conn.execute(
+                f"""
+                SELECT COUNT(DISTINCT CASE WHEN t.sonuc = 'uzlasildi' THEN t.id END),
+                       COUNT(DISTINCT CASE WHEN t.sonuc = 'uzlasilamadi' THEN t.id END),
+                       COUNT(DISTINCT CASE WHEN t.sonuc = 'gelmedi' THEN t.id END)
+                FROM tutanak_kalemleri tk
+                JOIN ceza_satirlari cs ON cs.id = tk.ceza_satiri_id
+                JOIN uzlasma_tutanaklari t ON t.id = tk.tutanak_id
+                WHERE {kosul_t} AND {kosul_ek}
+                """,
+                params_t,
+            ).fetchone()
+            return {"basvuru_sayisi": b, "uzlasilan_sayisi": t[0],
+                    "uzlasilamayan_sayisi": t[1], "gelmeyen_sayisi": t[2]}
+
+        ceza_tekil = _tekil_toplam("COALESCE(cs.ceza_kodu, '') != '3080'")
+        vergi_tekil = _tekil_toplam("cs.ceza_kodu = '3080'")
+
         basvuran_sayisi = conn.execute(
             f"""
             SELECT COUNT(DISTINCT t.mukellef_id) FROM uzlasma_tutanaklari t WHERE {kosul_t}
@@ -974,6 +1064,8 @@ def istatistikler(baslangic=None, bitis=None):
             "sonuc_dagilimi": {r["sonuc"]: r["adet"] for r in sonuc_dagilimi},
             "ceza_turu_bazinda": ceza_turu_bazinda,
             "vergi_turu_bazinda": vergi_turu_bazinda,
+            "ceza_tekil_toplam": ceza_tekil,
+            "vergi_tekil_toplam": vergi_tekil,
             "basvuran_sayisi": basvuran_sayisi,
             "dilekce_sayisi": dilekce_sayisi,
         }
@@ -1055,6 +1147,81 @@ def istatistik_detay(baslangic, bitis, grup, kod, metrik):
         conn.close()
 
 
+def strateji_tablosu_verisi(yil, ay):
+    """Strateji tablosu (Tarhiyat Sonrasi Uzlasma Sonuclari) - KUMULATIF.
+
+    Yil basindan secilen ayin son gunune kadar (toplanti tarihine gore)
+    duzenlenen tutanaklar uzerinden hesaplanir:
+      dosya: uzlasilan (vaki olan) / uzlasilamayan (vaki olmayan + temin edilemeyen)
+             tutanak sayilari
+      her ceza grubu icin (vzc / ou / u):
+        uzlasilamayan : vaki olmayan + temin edilemeyen tutanaklardaki ceza tutari
+        konu          : uzlasilan tutanaklardaki uzlasmaya konu ceza tutari
+        sonuc         : uzlasilan tutanaklardaki uzlasma sonucu (uzlasilan) tutar
+    Vergi asli uygulamada izlenmedigi icin vergi kolonlari 0 doner.
+    """
+    import calendar
+    son_gun = calendar.monthrange(yil, ay)[1]
+    bas, bit = f"{yil:04d}-01-01", f"{yil:04d}-{ay:02d}-{son_gun:02d} 23:59:59"
+
+    gruplar = {}
+    for c in ceza_kodlari_listele(sadece_aktif=False):
+        gruplar[c["kod"]] = c.get("strateji_grubu") or varsayilan_strateji_grubu(c["kod"], c["aciklama"])
+
+    conn = get_connection()
+    try:
+        dosya = conn.execute(
+            """
+            SELECT SUM(CASE WHEN sonuc = 'uzlasildi' THEN 1 ELSE 0 END),
+                   SUM(CASE WHEN sonuc IN ('uzlasilamadi', 'gelmedi') THEN 1 ELSE 0 END)
+            FROM uzlasma_tutanaklari
+            WHERE toplanti_tarih_saat >= ? AND toplanti_tarih_saat <= ?
+            """,
+            (bas, bit),
+        ).fetchone()
+        kalemler = conn.execute(
+            """
+            SELECT t.sonuc, COALESCE(cs.ceza_kodu, '') AS ceza_kodu,
+                   cs.miktar, tk.uzlasilan_tutar
+            FROM tutanak_kalemleri tk
+            JOIN ceza_satirlari cs ON cs.id = tk.ceza_satiri_id
+            JOIN uzlasma_tutanaklari t ON t.id = tk.tutanak_id
+            WHERE t.toplanti_tarih_saat >= ? AND t.toplanti_tarih_saat <= ?
+            """,
+            (bas, bit),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    ceza = {g: {"uzlasilamayan": 0.0, "konu": 0.0, "sonuc": 0.0} for g in STRATEJI_GRUPLARI}
+    tanimsiz = set()
+    for k in kalemler:
+        kod = k["ceza_kodu"].strip()
+        grup = gruplar.get(kod)
+        if grup is None:
+            grup = varsayilan_strateji_grubu(kod)
+            tanimsiz.add(kod or "(boş)")
+        if k["sonuc"] == "uzlasildi":
+            ceza[grup]["konu"] += k["miktar"] or 0
+            ceza[grup]["sonuc"] += k["uzlasilan_tutar"] or 0
+        else:
+            ceza[grup]["uzlasilamayan"] += k["miktar"] or 0
+    for g in ceza.values():
+        for a in g:
+            g[a] = round(g[a], 2)
+        g["toplam"] = round(g["uzlasilamayan"] + g["konu"], 2)
+
+    uzlasilan, uzlasilamayan = int(dosya[0] or 0), int(dosya[1] or 0)
+    return {
+        "yil": yil, "ay": ay,
+        "dosya": {"toplam": uzlasilan + uzlasilamayan, "uzlasilamayan": uzlasilamayan,
+                  "uzlasilan": uzlasilan},
+        "vergi": {"toplam": 0, "uzlasilamayan": 0, "konu": 0, "sonuc": 0},
+        "ceza": ceza,
+        "gruplanmamis_kodlar": sorted(tanimsiz),
+    }
+
+
 def tutanak_sil(tutanak_id):
     """Tutanagi siler; bagli ihbarnameler yeniden 'beklemede' olur.
 
@@ -1109,8 +1276,8 @@ def tutanak_sonuc_guncelle(tutanak_id, yeni_sonuc, davet_tarih_saat=None):
             """,
             (tutanak_id,),
         ).fetchall():
-            yeni_tutar = 0.0 if yeni_sonuc == "gelmedi" else round(
-                k["miktar"] * (1 - k["indirim_orani"] / 100), 2)
+            yeni_tutar = 0.0 if yeni_sonuc == "gelmedi" else uzlasma_tutari(
+                k["miktar"], k["indirim_orani"])
             conn.execute("UPDATE tutanak_kalemleri SET uzlasilan_tutar = ? WHERE id = ?",
                          (yeni_tutar, k["id"]))
             conn.execute("UPDATE ihbarnameler SET durum = ? WHERE id = ?",

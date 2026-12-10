@@ -61,7 +61,7 @@ def _tutanak_uret(veri):
             oran = float(str(k.get("indirim_orani", 80)).replace(",", "."))
         except ValueError:
             oran = 80.0
-        uzlasilan = 0.0 if sonuc == "gelmedi" else round(satir["miktar"] * (1 - oran / 100), 2)
+        uzlasilan = 0.0 if sonuc == "gelmedi" else db.uzlasma_tutari(satir["miktar"], oran)
         kalemler_db.append((satir["id"], k["ihbarname_id"], oran, uzlasilan))
         kalemler_excel.append({
             "fis_no": k.get("fis_no", ""),
@@ -341,6 +341,11 @@ class Istekci(BaseHTTPRequestHandler):
                 self._puantaj_indir(params)
             elif yol == "/bolum_notu":
                 self._bolum_notu_indir(params)
+            elif yol == "/api/strateji":
+                yil, ay = self._yil_ay(params)
+                self._json_yanit(db.strateji_tablosu_verisi(yil, ay))
+            elif yol == "/strateji":
+                self._strateji_indir(params)
             elif yol == "/dokum":
                 self._dokum_indir()
             else:
@@ -382,7 +387,13 @@ class Istekci(BaseHTTPRequestHandler):
                 kod = (veri.get("kod") or "").strip()
                 if not kod:
                     raise ApiHata("Kod bos olamaz.")
-                db.ceza_kodu_ekle(kod, (veri.get("aciklama") or "").strip())
+                db.ceza_kodu_ekle(kod, (veri.get("aciklama") or "").strip(), veri.get("grup"))
+                self._json_yanit({"tamam": True})
+            elif yol == "/api/ceza_kodlari/grup":
+                try:
+                    db.ceza_kodu_grup_guncelle(int(veri["id"]), (veri.get("grup") or "").strip())
+                except ValueError as exc:
+                    raise ApiHata(str(exc))
                 self._json_yanit({"tamam": True})
             elif yol == "/api/ceza_kodlari/sil":
                 db.ceza_kodu_sil(int(veri["id"]))
@@ -497,6 +508,36 @@ class Istekci(BaseHTTPRequestHandler):
                          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         self.send_header("Content-Disposition",
                          f'attachment; filename="{urllib.parse.quote(dosya_adi)}"')
+        self.send_header("Content-Length", str(len(govde)))
+        self.end_headers()
+        self.wfile.write(govde)
+
+    @staticmethod
+    def _yil_ay(params):
+        try:
+            yil = int(params.get("yil", [""])[0])
+            ay = int(params.get("ay", [""])[0])
+            if not (1 <= ay <= 12 and 2000 <= yil <= 2100):
+                raise ValueError
+        except (ValueError, IndexError):
+            raise ApiHata("Gecersiz yil/ay.")
+        return yil, ay
+
+    def _strateji_indir(self, params):
+        from .excel_export import AY_ADLARI, strateji_tablosu_xlsx
+        try:
+            yil, ay = self._yil_ay(params)
+        except ApiHata as exc:
+            self._hata(str(exc))
+            return
+        govde = strateji_tablosu_xlsx(db.get_kurum_bilgileri(), db.strateji_tablosu_verisi(yil, ay))
+        ay_ad = AY_ADLARI[ay - 1].translate(str.maketrans("İŞĞÜÖÇ", "ISGUOC"))
+        dosya_adi = f"STRATEJI_TABLOSU_{ay_ad}_{yil}.xlsx"
+        self.send_response(200)
+        self.send_header("Content-Type",
+                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        self.send_header("Content-Disposition",
+                         f'attachment; filename="{dosya_adi}"')
         self.send_header("Content-Length", str(len(govde)))
         self.end_headers()
         self.wfile.write(govde)

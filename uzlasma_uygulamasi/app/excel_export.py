@@ -673,3 +673,52 @@ def puantaj_cetveli_olustur(dosya_yolu, kurum, yil, ay, uyeler):
 
     wb.save(dosya_yolu)
     return dosya_yolu
+
+
+# ---------------------------------------------------------------------------
+# Strateji tablosu (Tarhiyat Sonrasi Uzlasma Sonuclari) - GIB sablonu doldurulur
+# ---------------------------------------------------------------------------
+
+STRATEJI_SABLONU = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "sablonlar", "strateji_tablosu_sablon.xlsx")
+AY_ADLARI = ["OCAK", "ŞUBAT", "MART", "NİSAN", "MAYIS", "HAZİRAN", "TEMMUZ",
+             "AĞUSTOS", "EYLÜL", "EKİM", "KASIM", "ARALIK"]
+
+
+def strateji_tablosu_xlsx(kurum, veri):
+    """Kurumun verdigi strateji tablosu sablonunu kumulatif verilerle doldurur (bytes)."""
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    yil, ay = veri["yil"], veri["ay"]
+    wb = load_workbook(STRATEJI_SABLONU)
+    ws = wb.active
+    donem = AY_ADLARI[0] if ay == 1 else f"{AY_ADLARI[0]}-{AY_ADLARI[ay - 1]}"
+    vd = (kurum.get("vergi_dairesi") or "").strip() or "…...... VERGİ DAİRESİ MÜDÜRLÜĞÜ"
+    ws["B1"] = f"{donem}  – {yil}  İTİBARİYLE;          {vd.upper()}"
+    ws["B4"] = f"DÖNEM\n\n{yil}"
+    ws["B7"] = AY_ADLARI[ay - 1]
+
+    d, v, c = veri["dosya"], veri["vergi"], veri["ceza"]
+    degerler = {
+        "C7": d["toplam"], "D7": d["uzlasilamayan"], "E7": d["uzlasilan"],
+        "F7": v["toplam"], "G7": v["uzlasilamayan"], "H7": v["konu"], "I7": v["sonuc"],
+    }
+    for grup, (top, uzl, konu, son) in {"vzc": "JKLM", "ou": "NOPQ", "u": "RSTU"}.items():
+        g = c[grup]
+        degerler.update({f"{top}7": g["toplam"], f"{uzl}7": g["uzlasilamayan"],
+                         f"{konu}7": g["konu"], f"{son}7": g["sonuc"]})
+    for hucre, deger in degerler.items():
+        ws[hucre] = deger
+
+    # Sablon dikey/%29 olcekle iki sayfaya tasiyor: tek A4 yatay sayfaya sigdir
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 1
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

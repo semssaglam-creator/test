@@ -251,7 +251,7 @@
     </div>
     <div class="kart">
       <h2>Ceza Kodları</h2>
-      <table id="ceza-tablo"><thead><tr><th style="width:80px">Kod</th><th>Açıklama (Ceza Nedeni)</th><th style="width:60px"></th></tr></thead><tbody></tbody></table>
+      <table id="ceza-tablo"><thead><tr><th style="width:80px">Kod</th><th>Açıklama (Ceza Nedeni)</th><th style="width:190px">Strateji Tablosu Grubu</th><th style="width:60px"></th></tr></thead><tbody></tbody></table>
       <div class="satir" style="margin-top:10px">
         <div class="dar" style="flex:0 0 90px"><input type="text" id="ceza-kod" placeholder="Kod"></div>
         <div><input type="text" id="ceza-aciklama" placeholder="Açıklama"></div>
@@ -281,6 +281,19 @@
     </div>
   </div>
   <div class="kart"><h2>Genel Özet</h2><div class="ozet" id="ist-ozet">-</div></div>
+  <div class="kart">
+    <h2>Strateji Tablosu (Tarhiyat Sonrası Uzlaşma Sonuçları)</h2>
+    <div style="font-size:13px; color:#5a6b7d; margin-bottom:8px">
+      Seçilen ay için yıl başından ayın son gününe kadar (kümülatif) düzenlenen tutanaklar esas alınır.
+      Ceza kodlarının hangi sütun grubuna gireceği <b>Vergi/Ceza Türleri</b> sekmesinden ayarlanır.
+    </div>
+    <div class="satir" style="align-items:flex-end; margin-bottom:0">
+      <div class="dar" style="flex:0 0 150px"><label>Ay</label><select id="strateji-ay"></select></div>
+      <div class="dar" style="flex:0 0 110px"><label>Yıl</label><input type="text" id="strateji-yil"></div>
+      <div class="dar" style="flex:0 0 auto"><button class="btn" onclick="stratejiTablosu()">Strateji Tablosu (Excel)</button></div>
+    </div>
+    <div id="strateji-bilgi" style="font-size:13px; margin-top:8px"></div>
+  </div>
   <div class="kart">
     <h2>Ceza Türü Bazında İstatistikler</h2>
     <table id="ist-tablo">
@@ -681,6 +694,14 @@ const IHBARNAME_DURUM_AD = {
   gelmedi: "Uzlaşma Temin Edilemedi",
 };
 
+// Uzlasilan tutar: 100 TL alti kurussuz ayni tutar; ustu 100'un katina yukari (db.uzlasma_tutari ile ayni)
+function uzlasmaTutari(miktar, oran) {
+  miktar = Number(miktar) || 0;
+  if (miktar < 100) return Math.floor(miktar);
+  const indirimli = Math.round(miktar * (1 - oran / 100) * 100) / 100;
+  return Math.min(Math.ceil(indirimli / 100) * 100, Math.floor(miktar));
+}
+
 async function uzlasmaTabloDoldur() {
   const tb = document.querySelector("#uzlasma-tablo tbody");
   tb.innerHTML = "";
@@ -693,7 +714,7 @@ async function uzlasmaTabloDoldur() {
     const bekleyen = ih.durum === "beklemede";
     const [rozetYazi, rozetSinif] = DURUM_ROZET[ih.durum] || [ih.durum, ""];
     grup.satirlar.forEach((s, satirIndex) => {
-      const kalan = Math.round(s.miktar * (1 - oran / 100) * 100) / 100;
+      const kalan = uzlasmaTutari(s.miktar, oran);
       const tr = document.createElement("tr");
       // Islem hucresi yalnizca ihbarnamenin ilk satirinda; durum degistirme
       // (tutanak olusturmadan, onayli) ve bekleyen ise silme dugmesi icerir.
@@ -728,7 +749,7 @@ async function uzlasmaTabloDoldur() {
       uzlasmaSatirlar.push(kayit);
       const kalanGuncelle = () => {
         const o = parseFloat(String(tr.querySelector(".oran-girdi").value).replace(",", "."));
-        const k = isNaN(o) ? null : Math.round(kayit.miktar * (1 - o / 100) * 100) / 100;
+        const k = isNaN(o) ? null : uzlasmaTutari(kayit.miktar, o);
         tr.querySelector(".kalan-hucre").textContent = k === null ? "-" : tlFormat(k);
       };
       tr.querySelector(".oran-girdi").addEventListener("input", kalanGuncelle);
@@ -980,7 +1001,10 @@ async function turlerYukle() {
   ct.innerHTML = "";
   (await api("/api/ceza_kodlari")).forEach(c => {
     const tr = document.createElement("tr");
+    const grupSec = Object.entries(STRATEJI_GRUP_AD).map(([g, ad]) =>
+      `<option value="${g}"${g === c.strateji_grubu ? " selected" : ""}>${ad}</option>`).join("");
     tr.innerHTML = `<td>${kacis(c.kod)}</td><td>${kacis(c.aciklama)}</td>` +
+      `<td><select onchange="cezaGrupDegistir(${c.id}, this.value)">${grupSec}</select></td>` +
       `<td class="sag"><button class="btn ikincil" onclick="cezaSil(${c.id})">Sil</button></td>`;
     ct.appendChild(tr);
   });
@@ -996,6 +1020,11 @@ async function vergiSil(id) {
   if (!confirm("Seçili vergi türü pasif yapılacak. Onaylıyor musunuz?")) return;
   try { await api("/api/vergi_turleri/sil", { id }); turlerYukle(); } catch (e) { hata(e); }
 }
+const STRATEJI_GRUP_AD = { vzc: "Vergi Ziyaı Cezası", ou: "Özel Usulsüzlük Cezası", u: "Usulsüzlük Cezası" };
+async function cezaGrupDegistir(id, grup) {
+  try { await api("/api/ceza_kodlari/grup", { id, grup }); mesajGoster("Strateji grubu güncellendi."); }
+  catch (e) { hata(e); turlerYukle(); }
+}
 async function cezaEkle() {
   try {
     await api("/api/ceza_kodlari", { kod: document.getElementById("ceza-kod").value, aciklama: document.getElementById("ceza-aciklama").value });
@@ -1009,17 +1038,21 @@ async function cezaSil(id) {
 }
 
 // ---------- ISTATISTIK ----------
-function toplamSatiriEkle(tbody, liste, etiketKolonSayisi) {
+// tekil: sunucunun mukerrer saymadan hesapladigi sayilar (bir dilekce/tutanak
+// birden cok kod satirinda gorunse de toplamda bir kez sayilir)
+function toplamSatiriEkle(tbody, liste, etiketKolonSayisi, tekil) {
+  tekil = tekil || {};
+  const say = (alan) => (alan in tekil) ? tekil[alan] : liste.reduce((a, r) => a + (r[alan] || 0), 0);
   if (!liste.length) return;
   const tr = document.createElement("tr");
   tr.style.fontWeight = "700";
   tr.style.background = "#eef2f6";
   tr.innerHTML = `<td>GENEL TOPLAM</td>` + "<td></td>".repeat(etiketKolonSayisi - 1) +
-    `<td class="sag">${liste.reduce((a, r) => a + (r.basvuru_sayisi || 0), 0)}</td>` +
+    `<td class="sag">${say("basvuru_sayisi")}</td>` +
     `<td class="sag">${tlFormat(liste.reduce((a, r) => a + (r.toplam_basvuru_tutari || 0), 0))}</td>` +
-    `<td class="sag">${liste.reduce((a, r) => a + (r.uzlasilan_sayisi || 0), 0)}</td>` +
-    `<td class="sag">${liste.reduce((a, r) => a + (r.uzlasilamayan_sayisi || 0), 0)}</td>` +
-    `<td class="sag">${liste.reduce((a, r) => a + (r.gelmeyen_sayisi || 0), 0)}</td>` +
+    `<td class="sag">${say("uzlasilan_sayisi")}</td>` +
+    `<td class="sag">${say("uzlasilamayan_sayisi")}</td>` +
+    `<td class="sag">${say("gelmeyen_sayisi")}</td>` +
     `<td class="sag">${tlFormat(liste.reduce((a, r) => a + (r.toplam_uzlasilan_tutar || 0), 0))}</td>` +
     `<td class="sag">${tlFormat(liste.reduce((a, r) => a + (r.toplam_uzlasilamayan_tutar || 0), 0))}</td>`;
   tbody.appendChild(tr);
@@ -1037,7 +1070,39 @@ function donemSec(ay) {
   istatistikYukle();
 }
 
+const AYLAR = ["Ocak","Şubat","Mart","Nisan","Mayıs","Haziran","Temmuz","Ağustos","Eylül","Ekim","Kasım","Aralık"];
+function stratejiAlanlariniHazirla() {
+  const sec = document.getElementById("strateji-ay");
+  if (sec.options.length) return;
+  const bugun = new Date();
+  sec.innerHTML = AYLAR.map((a, i) => `<option value="${i + 1}">${a}</option>`).join("");
+  // varsayilan: bir onceki ay (ay sonu raporlamasi icin)
+  const onceki = new Date(bugun.getFullYear(), bugun.getMonth() - 1, 1);
+  sec.value = String(onceki.getMonth() + 1);
+  document.getElementById("strateji-yil").value = onceki.getFullYear();
+}
+
+async function stratejiTablosu() {
+  const ay = document.getElementById("strateji-ay").value;
+  const yil = document.getElementById("strateji-yil").value.trim();
+  const bilgi = document.getElementById("strateji-bilgi");
+  try {
+    const v = await api("/api/strateji?yil=" + encodeURIComponent(yil) + "&ay=" + encodeURIComponent(ay));
+    const c = v.ceza;
+    bilgi.innerHTML =
+      `Ocak–${AYLAR[v.ay - 1]} ${v.yil}: <b>${v.dosya.toplam}</b> dosya ` +
+      `(uzlaşılan ${v.dosya.uzlasilan}, uzlaşılamayan ${v.dosya.uzlasilamayan}) · ` +
+      `VZC sonuç ${tlFormat(c.vzc.sonuc)} · Ö.U. sonuç ${tlFormat(c.ou.sonuc)} · Usulsüzlük sonuç ${tlFormat(c.u.sonuc)} TL` +
+      (v.gruplanmamis_kodlar.length
+        ? `<div style="color:#a33; margin-top:4px">Uyarı: ${v.gruplanmamis_kodlar.map(kacis).join(", ")} ceza kodu/kodları ` +
+          `Vergi/Ceza Türleri listesinde yok; varsayılan gruba (3080 → Vergi Ziyaı, diğerleri → Özel Usulsüzlük) yazıldı.</div>`
+        : "");
+    window.location.href = "/strateji?yil=" + encodeURIComponent(yil) + "&ay=" + encodeURIComponent(ay);
+  } catch (e) { hata(e); }
+}
+
 async function istatistikYukle() {
+  stratejiAlanlariniHazirla();
   try {
     const b = document.getElementById("ist-baslangic").value.trim();
     const s = document.getElementById("ist-bitis").value.trim();
@@ -1048,7 +1113,9 @@ async function istatistikYukle() {
     document.getElementById("ist-ozet").innerHTML =
       `Başvuru (dilekçe) sayısı: <b>${v.dilekce_sayisi}</b><br>` +
       `Başvuran mükellef sayısı: <b>${v.basvuran_sayisi}</b><br>` +
-      `Uzlaşıldı: <b>${d.uzlasildi || 0}</b> &nbsp; Uzlaşma Vaki Olmadı: <b>${d.uzlasilamadi || 0}</b> &nbsp; Uzlaşma Temin Edilemedi: <b>${d.gelmedi || 0}</b>`;
+      `Uzlaşıldı: <b>${d.uzlasildi || 0}</b> &nbsp; Uzlaşma Vaki Olmadı: <b>${d.uzlasilamadi || 0}</b> &nbsp; Uzlaşma Temin Edilemedi: <b>${d.gelmedi || 0}</b>` +
+      `<div style="font-size:12px; color:#5a6b7d; margin-top:6px">Not: Birden fazla ceza kodu içeren bir dilekçe/tutanak, aşağıdaki tablolarda her kod satırında ayrı görünür; ` +
+      `GENEL TOPLAM satırları ise mükerrer saymadan (tekil) hesaplanır.</div>`;
     const tb = document.querySelector("#ist-tablo tbody");
     tb.innerHTML = "";
     (v.ceza_turu_bazinda || []).forEach(r => {
@@ -1062,7 +1129,7 @@ async function istatistikYukle() {
         `<td class="sag">${tlFormat(r.toplam_uzlasilan_tutar)}</td><td class="sag">${tlFormat(r.toplam_uzlasilamayan_tutar)}</td>`;
       tb.appendChild(tr);
     });
-    toplamSatiriEkle(tb, v.ceza_turu_bazinda || [], 2);
+    toplamSatiriEkle(tb, v.ceza_turu_bazinda || [], 2, v.ceza_tekil_toplam);
     const vtb = document.querySelector("#ist-vergi-tablo tbody");
     vtb.innerHTML = "";
     (v.vergi_turu_bazinda || []).forEach(r => {
@@ -1076,7 +1143,7 @@ async function istatistikYukle() {
         `<td class="sag">${tlFormat(r.toplam_uzlasilan_tutar)}</td><td class="sag">${tlFormat(r.toplam_uzlasilamayan_tutar)}</td>`;
       vtb.appendChild(tr);
     });
-    toplamSatiriEkle(vtb, v.vergi_turu_bazinda || [], 2);
+    toplamSatiriEkle(vtb, v.vergi_turu_bazinda || [], 2, v.vergi_tekil_toplam);
   } catch (e) { hata(e); }
 }
 
