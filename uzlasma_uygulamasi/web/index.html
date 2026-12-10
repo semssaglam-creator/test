@@ -1095,7 +1095,7 @@ async function stratejiTablosu() {
       `VZC sonuç ${tlFormat(c.vzc.sonuc)} · Ö.U. sonuç ${tlFormat(c.ou.sonuc)} · Usulsüzlük sonuç ${tlFormat(c.u.sonuc)} TL` +
       (v.gruplanmamis_kodlar.length
         ? `<div style="color:#a33; margin-top:4px">Uyarı: ${v.gruplanmamis_kodlar.map(kacis).join(", ")} ceza kodu/kodları ` +
-          `Vergi/Ceza Türleri listesinde yok; varsayılan gruba (3080 → Vergi Ziyaı, diğerleri → Özel Usulsüzlük) yazıldı.</div>`
+          `Vergi/Ceza Türleri listesinde yok; varsayılan gruba (3080 → Vergi Ziyaı, 3073 → Usulsüzlük, diğerleri → Özel Usulsüzlük) yazıldı.</div>`
         : "");
     window.location.href = "/strateji?yil=" + encodeURIComponent(yil) + "&ay=" + encodeURIComponent(ay);
   } catch (e) { hata(e); }

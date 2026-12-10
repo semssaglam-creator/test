@@ -180,6 +180,15 @@ def init_db():
                                 "WHERE strateji_grubu IS NULL OR strateji_grubu = ''").fetchall():
             conn.execute("UPDATE ceza_kodlari SET strateji_grubu = ? WHERE id = ?",
                          (varsayilan_strateji_grubu(row["kod"], row["aciklama"]), row["id"]))
+        # Bir kerelik duzeltme: ilk surumde 3073 yanlislikla Ozel Usulsuzluk
+        # grubuna atanmisti; 3073 usulsuzluk cezasidir.
+        conn.execute("CREATE TABLE IF NOT EXISTS uygulama_ayarlari "
+                     "(anahtar TEXT PRIMARY KEY, deger TEXT)")
+        if conn.execute("SELECT 1 FROM uygulama_ayarlari WHERE anahtar = 'goc_3073_usulsuzluk'"
+                        ).fetchone() is None:
+            conn.execute("UPDATE ceza_kodlari SET strateji_grubu = 'u' WHERE kod = '3073'")
+            conn.execute("INSERT INTO uygulama_ayarlari (anahtar, deger) "
+                         "VALUES ('goc_3073_usulsuzluk', '1')")
         cur = conn.execute("SELECT COUNT(*) FROM kurum_bilgileri")
         if cur.fetchone()[0] == 0:
             conn.execute(
@@ -559,12 +568,14 @@ STRATEJI_GRUPLARI = {"vzc": "Vergi Ziyaı Cezası", "ou": "Özel Usulsüzlük Ce
 def varsayilan_strateji_grubu(kod, aciklama=""):
     """Ceza kodunun strateji tablosundaki varsayilan grubu.
 
-    3080 vergi ziyai; aciklamasinda VUK 352 gecenler usulsuzluk; digerleri
+    3080 vergi ziyai; 3073 ve aciklamasinda VUK 352 gecenler usulsuzluk; digerleri
     (353/1, 353/2... ) ozel usulsuzluk. Kullanici Vergi/Ceza Turleri'nden degistirebilir.
     """
     kod = (kod or "").strip()
     if kod == "3080":
         return "vzc"
+    if kod == "3073":
+        return "u"
     if "352" in (aciklama or ""):
         return "u"
     return "ou"
